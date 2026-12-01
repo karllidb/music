@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My Music</title>
+<style>
+:root{--bg:#faf8f5;--surface:#fff;--text:#1d1b19;--muted:#76706a;--line:#e6e1da;--accent:#c2410c;--accent-text:#fff;--chip:#f1ece5}
+@media (prefers-color-scheme:dark){:root{--bg:#171513;--surface:#211e1b;--text:#f1ece5;--muted:#a39b92;--line:#35302b;--accent:#fb923c;--accent-text:#1d1b19;--chip:#2c2824;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding-bottom:150px}
+main{max-width:760px;margin:0 auto;padding:24px 16px}
+h1{font-size:1.6rem;margin:0 0 16px;font-weight:650;letter-spacing:-.01em}
+input,button{font:inherit;color:inherit}
+input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);margin-bottom:12px}
+button{cursor:pointer;border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:8px 14px}
+button.primary{background:var(--accent);color:var(--accent-text);border-color:var(--accent);font-weight:600}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}
+.chip{background:var(--chip);border:1px solid transparent;border-radius:999px;padding:3px 11px;font-size:.85rem}
+.chip.on{background:var(--accent);color:var(--accent-text)}
+.list{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:14px;background:var(--surface);overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.row.now{background:var(--chip)}
+.play{width:36px;height:36px;border-radius:50%;padding:0;flex:none;display:grid;place-items:center}
+.info{flex:1;min-width:0;cursor:pointer}
+.title{font-weight:560;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rowtags{display:flex;flex-wrap:wrap;gap:4px;margin-top:2px}
+.rowtags span{font-size:.75rem;color:var(--muted)}
+.empty{padding:28px 16px;text-align:center;color:var(--muted)}
+.player{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px))}
+.player .in{max-width:760px;margin:0 auto}
+.now-title{font-size:.9rem;font-weight:560;margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctl{display:flex;gap:8px;align-items:center}
+audio{flex:1;width:100%;min-width:0;height:36px}
+</style>
+</head>
+<body>
+<main>
+  <h1>My Music</h1>
+  <input type="search" id="q" placeholder="Search title or tag…" aria-label="Search">
+  <div class="tags" id="tags"></div>
+  <ul class="list" id="list"></ul>
+</main>
+
+<div class="player">
+  <div class="in">
+    <div class="now-title" id="nowTitle">Nothing playing</div>
+    <div class="ctl">
+      <button id="prev" aria-label="Previous">⏮</button>
+      <audio id="audio" controls preload="none"></audio>
+      <button id="next" aria-label="Next">⏭</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var tracks = [], activeTags = new Set(), query = "", currentId = null;
+  var $ = function (id) { return document.getElementById(id); };
+  var audio = $("audio");
+
+  // Turns a normal Dropbox share link into one that streams in an <audio> tag.
+  function streamUrl(u) {
+    try {
+      var x = new URL(u);
+      if (/(^|\.)dropbox\.com$/.test(x.hostname)) {
+        x.hostname = "dl.dropboxusercontent.com";
+        x.searchParams.delete("dl");
+        return x.toString();
+      }
+    } catch (e) {}
+    return u;
+  }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function visible() {
+    var q = query.toLowerCase();
+    return tracks.filter(function (t) {
+      var okQ = !q || t.title.toLowerCase().indexOf(q) > -1 || t.tags.some(function (g) { return g.indexOf(q) > -1; });
+      var okT = Array.from(activeTags).every(function (g) { return t.tags.indexOf(g) > -1; });
+      return okQ && okT;
+    });
+  }
+  function renderTags() {
+    var box = $("tags"); box.textContent = "";
+    var counts = {};
+    tracks.forEach(function (t) { t.tags.forEach(function (g) { counts[g] = (counts[g] || 0) + 1; }); });
+    Object.keys(counts).sort().forEach(function (g) {
+      var c = el("button", "chip" + (activeTags.has(g) ? " on" : ""), g + " · " + counts[g]);
+      c.onclick = function () { activeTags.has(g) ? activeTags.delete(g) : activeTags.add(g); render(); };
+      box.appendChild(c);
+    });
+  }
+  function renderList() {
+    var ul = $("list"); ul.textContent = "";
+    var items = visible();
+    if (!items.length) {
+      ul.appendChild(el("li", "empty", tracks.length ? "No tracks match." : "No tracks yet. Add some to tracks.json."));
+      return;
+    }
+    items.forEach(function (t) {
+      var li = el("li", "row" + (t.id === currentId ? " now" : ""));
+      var p = el("button", "play primary", t.id === currentId && !audio.paused ? "❚❚" : "▶");
+      p.setAttribute("aria-label", "Play " + t.title);
+      p.onclick = function () { toggle(t.id); };
+      var info = el("div", "info");
+      info.appendChild(el("div", "title", t.title));
+      var rt = el("div", "rowtags");
+      t.tags.forEach(function (g) { rt.appendChild(el("span", null, "#" + g)); });
+      info.appendChild(rt);
+      info.onclick = function () { toggle(t.id); };
+      li.appendChild(p); li.appendChild(info);
+      ul.appendChild(li);
+    });
+  }
+  function render() { renderTags(); renderList(); }
+
+  function play(id) {
+    var t = tracks.find(function (x) { return x.id === id; });
+    if (!t) return;
+    currentId = id;
+    audio.src = streamUrl(t.url);
+    $("nowTitle").textContent = t.title;
+    audio.play().catch(function () {});
+    renderList();
+  }
+  function toggle(id) {
+    if (id === currentId) { audio.paused ? audio.play() : audio.pause(); } else play(id);
+  }
+  function step(d) {
+    var items = visible(); if (!items.length) return;
+    var i = items.findIndex(function (x) { return x.id === currentId; });
+    play(items[(i + d + items.length) % items.length].id);
+  }
+  $("next").onclick = function () { step(1); };
+  $("prev").onclick = function () { step(-1); };
+  audio.addEventListener("ended", function () { step(1); });
+  audio.addEventListener("play", renderList);
+  audio.addEventListener("pause", renderList);
+  audio.addEventListener("error", function () {
+    if (currentId) $("nowTitle").textContent = "Couldn’t play this one — check the link";
+  });
+  $("q").oninput = function (e) { query = e.target.value; renderList(); };
+
+  fetch("tracks.json", { cache: "no-cache" })
+    .then(function (r) { return r.json(); })
+    .then(function (list) {
+      tracks = list.map(function (t, i) {
+        return {
+          id: i,
+          title: String(t.title || "Untitled"),
+          url: String(t.url || ""),
+          tags: Array.isArray(t.tags) ? t.tags.map(function (g) { return String(g).trim().toLowerCase(); }) : []
+        };
+      });
+      render();
+    })
+    .catch(function () {
+      $("list").appendChild(el("li", "empty", "Couldn’t load tracks.json. Check that it is valid JSON."));
+    });
+})();
+</script>
+</body>
+</html>
